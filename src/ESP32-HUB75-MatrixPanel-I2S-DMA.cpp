@@ -106,11 +106,11 @@ bool MatrixPanel_I2S_DMA::setupDMA(const HUB75_I2S_CFG &_cfg)
   ESP_LOGI("I2S-DMA", "Free SPIRAM: %d", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 
   // Log detected scan rate for diagnostic purposes.
+  // m_cfg.scan_rate is already populated by begin() before setupDMA() is called.
+  ESP_LOGI("I2S-DMA", "Panel config: scan_rate=1/%d, ROWS_PER_FRAME=%d, driver=%d, latch_blanking=%d",
+           m_cfg.scan_rate, ROWS_PER_FRAME, (int)m_cfg.driver, m_cfg.latch_blanking);
   if (IS_P10_1_4_SCAN(m_cfg.mx_width, m_cfg.mx_height)) {
-    ESP_LOGI("I2S-DMA", "1/4 scan rate detected (P10 32x16 panel). ROWS_PER_FRAME: %d, driver: %d, latch_blanking: %d",
-             ROWS_PER_FRAME, (int)m_cfg.driver, m_cfg.latch_blanking);
-  } else {
-    ESP_LOGI("I2S-DMA", "Panel scan rate: 1/%d (ROWS_PER_FRAME: %d)", m_cfg.scan_rate, ROWS_PER_FRAME);
+    ESP_LOGI("I2S-DMA", "P10 1/4-scan panel (32x16) detected.");
   }
 
   size_t allocated_fb_memory = 0;

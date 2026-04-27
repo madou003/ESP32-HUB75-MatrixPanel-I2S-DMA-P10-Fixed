@@ -26,7 +26,7 @@ indoor 64 × 32 HUB75 panels typically use 1/16 scan (16 row addresses).
 |----------|-------------|
 | `IS_P10_1_4_SCAN(w, h)` | Compile-time / runtime macro – evaluates to `true` when the panel dimensions are 32 × 16. |
 | `P10_LATCH_BLANKING` | Optimal latch-blanking constant (`1`) for P10 panels. |
-| `HUB75_I2S_CFG::scan_rate` | Public field populated by `begin()` with the computed scan-rate denominator (e.g. `8` for a 32 × 16 panel). |
+| `HUB75_I2S_CFG::scan_rate` | Public field populated by `begin()` with `mx_height / MATRIX_ROWS_IN_PARALLEL`. For a 32 × 16 P10 panel configured directly this equals **8** (16 / 2); the physical 1/4-scan wiring is transparent to the DMA engine. When the VirtualMatrixPanel "doubled-width / halved-height" trick is used (64 × 8) the value is **4** (8 / 2). |
 | `HUB75_I2S_CFG::getScanRate()` | Helper that returns `mx_height / MATRIX_ROWS_IN_PARALLEL`. |
 
 ### 2. `begin()` – automatic P10 detection

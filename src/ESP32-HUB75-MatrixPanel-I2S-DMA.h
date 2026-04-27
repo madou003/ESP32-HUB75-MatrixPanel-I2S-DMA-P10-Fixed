@@ -320,13 +320,27 @@ struct HUB75_I2S_CFG
    * Detected or configured panel scan rate denominator.
    * Computed automatically in begin() from panel dimensions.
    *
-   * Common values:
-   *   4  → 1/4  scan  (P10 32×16 panels driven via VirtualMatrixPanel FOUR_SCAN_16PX_HIGH)
-   *   8  → 1/8  scan  (standard 16px-high panels, TWO parallel rows)
-   *   16 → 1/16 scan  (standard 32px-high panels, TWO parallel rows)
-   *   32 → 1/32 scan  (standard 64px-high panels, TWO parallel rows)
+   * This value equals mx_height / MATRIX_ROWS_IN_PARALLEL and reflects the number
+   * of DMA row-address cycles needed per full-frame refresh, NOT the physical panel
+   * scan rate printed on the panel datasheet.
    *
-   * Note: set to 0 initially; populated by begin() via getScanRate().
+   * Relationship between this field and the physical (visual) scan rate:
+   *
+   *   Standard panels (TWO rows driven in parallel):
+   *     16px high  → scan_rate = 8   (datasheet: "1/8 scan")
+   *     32px high  → scan_rate = 16  (datasheet: "1/16 scan")
+   *     64px high  → scan_rate = 32  (datasheet: "1/32 scan")
+   *
+   *   P10 32×16 configured DIRECTLY (auto-detected by begin()):
+   *     scan_rate = 8  (16 / 2).  The physical 1/4-scan wiring is transparent
+   *     to the DMA engine; VirtualMatrixPanel FOUR_SCAN_16PX_HIGH must be used
+   *     to remap pixel coordinates for correct visual output.
+   *
+   *   P10 32×16 configured via VirtualMatrixPanel "hack" (64×8):
+   *     scan_rate = 4  (8 / 2).  Here IS_P10_1_4_SCAN will NOT trigger;
+   *     set driver and latch_blanking manually if required.
+   *
+   * Note: initialised to 0; populated by begin() via getScanRate().
    */
   uint8_t scan_rate;
 
