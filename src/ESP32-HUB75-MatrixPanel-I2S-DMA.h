@@ -125,6 +125,27 @@
 #define MAX_LAT_BLANKING 4
 
 /***************************************************************************************/
+// P10 HUB75 Panel 1/4 Scan Rate Detection
+//
+// P10 panels (32x16 pixels) use a 1/4 scan rate: only 1 in every 4 rows is driven at
+// a time, giving 4 active row addresses (0-3). This differs from standard 64x32 panels
+// which use 1/16 scan (16 active row addresses).
+//
+// Auto-detection: when mx_width == 32 AND mx_height == 16, the library treats the panel
+// as a P10 1/4-scan module and applies FM6126A driver initialisation plus optimal latch
+// blanking automatically (unless the user has already overridden these settings).
+//
+// Scan-rate formula (rows scanned per full-frame refresh):
+//   scan_rate_denominator = mx_height / MATRIX_ROWS_IN_PARALLEL
+//   e.g. 16 / 2 = 8  →  the DMA engine drives 8 row addresses for a 16px-high panel.
+//   The physical 1/4-scan wiring then maps those 8 addresses to the 4 row-select lines
+//   via the VirtualMatrixPanel FOUR_SCAN_16PX_HIGH coordinate remapping.
+//
+#define IS_P10_1_4_SCAN(width, height) ((width) == 32 && (height) == 16)
+// Optimal latch blanking value for P10 1/4 scan panels
+#define P10_LATCH_BLANKING 1
+
+/***************************************************************************************/
 
 /** @brief - Structure holds raw DMA data to drive TWO full rows of pixels spanning through all chained modules
  * Note: sizeof(data) must be multiple of 32 bits, as ESP32 DMA linked list buffer address pointer must be word-aligned
@@ -296,6 +317,52 @@ struct HUB75_I2S_CFG
   uint8_t latch_blanking;
 
   /**
+   * Detected or configured panel scan rate denominator.
+   * Computed automatically in begin() from panel dimensions.
+   *
+   * This value equals mx_height / MATRIX_ROWS_IN_PARALLEL and reflects the number
+   * of DMA row-address cycles needed per full-frame refresh, NOT the physical panel
+   * scan rate printed on the panel datasheet.
+   *
+   * Relationship between this field and the physical (visual) scan rate:
+   *
+   *   Standard panels (TWO rows driven in parallel):
+   *     16px high  → scan_rate = 8   (datasheet: "1/8 scan")
+   *     32px high  → scan_rate = 16  (datasheet: "1/16 scan")
+   *     64px high  → scan_rate = 32  (datasheet: "1/32 scan")
+   *
+   *   P10 32×16 configured DIRECTLY (auto-detected by begin()):
+   *     scan_rate = 8  (16 / 2).  The physical 1/4-scan wiring is transparent
+   *     to the DMA engine; VirtualMatrixPanel FOUR_SCAN_16PX_HIGH must be used
+   *     to remap pixel coordinates for correct visual output.
+   *
+   *   P10 32×16 configured via VirtualMatrixPanel "hack" (64×8):
+   *     scan_rate = 4  (8 / 2).  Here IS_P10_1_4_SCAN will NOT trigger;
+   *     set driver and latch_blanking manually if required.
+   *
+   * Note: initialised to 0; populated by begin() via getScanRate().
+   */
+  uint8_t scan_rate;
+
+  /**
+   * Returns the scan-rate denominator calculated from the panel dimensions.
+   * The result is the number of row-refresh cycles needed per full frame.
+   *
+   * For standard (two-scan) panels:
+   *   scan_rate = mx_height / MATRIX_ROWS_IN_PARALLEL
+   *
+   * For P10 1/4-scan panels (32×16) the ROWS_PER_FRAME of the DMA buffer
+   * is still mx_height / 2 = 8; VirtualMatrixPanel FOUR_SCAN_16PX_HIGH then
+   * remaps coordinates so the effective visual scan rate is 1/4.
+   *
+   * @returns uint8_t scan rate denominator (e.g. 8 for 1/8 scan)
+   */
+  uint8_t getScanRate() const
+  {
+    return (uint8_t)(mx_height / MATRIX_ROWS_IN_PARALLEL);
+  }
+
+  /**
    *  I2S clock phase
    *  0 - data lines are clocked with negative edge
    *  Clk  /¯\_/¯\_/
@@ -332,7 +399,7 @@ struct HUB75_I2S_CFG
       bool _clockphase = true, 
       uint16_t _min_refresh_rate = 60, 
       uint8_t _pixel_color_depth_bits = PIXEL_COLOR_DEPTH_BITS_DEFAULT) 
-      : mx_width(_w), mx_height(_h), chain_length(_chain), gpio(_pinmap), driver(_drv), line_decoder(_line_drv), double_buff(_dbuff), i2sspeed(_i2sspeed), latch_blanking(_latblk), clkphase(_clockphase), min_refresh_rate(_min_refresh_rate)
+      : mx_width(_w), mx_height(_h), chain_length(_chain), gpio(_pinmap), driver(_drv), line_decoder(_line_drv), double_buff(_dbuff), i2sspeed(_i2sspeed), latch_blanking(_latblk), scan_rate(0), clkphase(_clockphase), min_refresh_rate(_min_refresh_rate)
   {
     setPixelColorDepthBits(_pixel_color_depth_bits);
   }
@@ -441,6 +508,24 @@ public:
     ESP_LOGI("begin()", "Using GPIO %d for LAT_PIN", m_cfg.gpio.lat);
     ESP_LOGI("begin()", "Using GPIO %d for OE_PIN", m_cfg.gpio.oe);
     ESP_LOGI("begin()", "Using GPIO %d for CLK_PIN", m_cfg.gpio.clk);
+
+    // P10 HUB75 1/4 Scan Rate Auto-Detection
+    // Must be done BEFORE shiftDriver() so that FM6126A initialisation is triggered
+    // when the panel is detected and the driver has not already been set explicitly.
+    if (IS_P10_1_4_SCAN(m_cfg.mx_width, m_cfg.mx_height)) {
+      ESP_LOGI("begin()", "P10 panel detected (32x16): 1/4 scan rate. Applying P10 defaults.");
+      if (m_cfg.driver == HUB75_I2S_CFG::SHIFTREG) {
+        m_cfg.driver = HUB75_I2S_CFG::FM6126A;
+        ESP_LOGI("begin()", "P10: driver auto-set to FM6126A.");
+      }
+      if (m_cfg.latch_blanking == DEFAULT_LAT_BLANKING) {
+        m_cfg.latch_blanking = P10_LATCH_BLANKING;
+        ESP_LOGI("begin()", "P10: latch_blanking auto-set to %d.", P10_LATCH_BLANKING);
+      }
+    }
+
+    // Store computed scan rate in the config so callers can inspect it.
+    m_cfg.scan_rate = m_cfg.getScanRate();
 
     // initialize some specific panel drivers
     if (m_cfg.driver)
